@@ -113,15 +113,15 @@
             "name": "ffmpeg-hr",
             "type": "file",
             "file": "ffmpeg.exe",
-            "url": "https://github.com/homaaio/hom/releases/download/pkgs/ffmpeg-hr-8.0.2.exe",
+            "url": "https://github.com/homaaio/hom/releases/download/pkgs/ffmpeg-hr-1832.exe",
             "dest": "ffmpeg",
             "into": "homrec",
             "description": "Lean FFmpeg 8.0.1 for HomRec (x264/x265 + NVENC/AMF/QSV, ddagrab)",
-            "version": "8.0.2",
+            "version": "8.0.3",
             "author": "homaaio",
-            "sha256": "28c5e7887898684285027889916e8168262e4519108e86be46773bf4d28e1b68"
-        }
-                {
+            "sha256": "63f25c4acae3236428914f40791815fc8e86a8ab2bbf508c0ae4de1d6ebbd281"
+        },
+        {
             "name": "ffmpeg-full",
             "type": "file",
             "file": "ffmpeg.exe",
