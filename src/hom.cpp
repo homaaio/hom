@@ -1,5 +1,5 @@
 // hom.cpp - "hom", a small package manager: HomRec plugins (.hrp/.jar), plain files,
-// archives (.zip) and programs (.msi/.exe).  (v0.8.1)
+// archives (.zip) and programs (.msi/.exe).  (v0.8.2)
 //
 // hom works on its own (no HomRec needed). Only `plugin` packages need a HomRec folder.
 // Where things go:
@@ -56,7 +56,7 @@
 // Constants
 // -----------------------------------------------------------------------
 
-static constexpr char k_hom_version[] = "0.8.1";
+static constexpr char k_hom_version[] = "0.8.2";
 
 // If an install/update would grow disk usage by at least this much, CmdInstall() asks for
 // confirmation first (Y/n) instead of just doing it - unless -y or -f/--force was passed.
@@ -106,8 +106,8 @@ void PrintUsage(FILE *out = stderr) {
         "                                      -y/-f  skip the disk-space question\n"
         "                                      --to   folder for a 'file' or 'archive' package\n"
         "                                      --run  run a 'program' installer without asking\n"
-        "  hom remove <name> -r             Remove a package, keep a plugin's saved settings\n"
-        "  hom purge <name> -r              Remove a package and a plugin's saved settings\n"
+        "  hom remove <name>                Remove a package, keep a plugin's saved settings\n"
+        "  hom purge <name>                 Remove a package and a plugin's saved settings\n"
         "  hom autoremove                   Clean up orphaned auto-installed packages (no-op)\n"
         "  hom clean                        Delete downloaded installers/archives (data\\dl)\n"
         "  hom search <query>               Search package names/descriptions\n"
@@ -129,7 +129,7 @@ void PrintUsage(FILE *out = stderr) {
         "  hom install some-video --to D:\\clips\n"
         "  hom set homrec D:\\Apps\\HomRec\n"
         "  hom upgrade\n"
-        "  hom remove input-overlay -r\n"
+        "  hom remove input-overlay\n"
         "  hom repo add myfork someone/hom\n",
         k_hom_version);
 }
@@ -476,7 +476,7 @@ std::vector<LocalPlugin> ListLocalPlugins() {
 struct Flags {
     bool force = false; // -f / --force
     bool yes   = false; // -y  - auto-answer "yes" to any Y/n prompt
-    bool rflag = false; // -r  - required to confirm a destructive remove
+    bool rflag = false; // -r  - still accepted for older scripts (remove/purge no longer need it)
     bool run   = false; // --run - run a 'program' installer without asking
     std::string to;     // --to <dir> - folder for 'file' / 'archive' packages
 };
@@ -1339,11 +1339,11 @@ FoundPluginPaths LocatePluginPaths(const std::string &name) {
     return p;
 }
 
-// Common argument validation for remove/purge: name present, name safe, -r given.
+// Common argument validation for remove/purge: name present, name safe.
 // `verb` is folded into the messages ("remove"/"purge").
-int ValidateRemovalArgs(const std::string &name, bool rflag, const char *verb) {
+int ValidateRemovalArgs(const std::string &name, const char *verb) {
     if (name.empty()) {
-        std::fprintf(stderr, "hom: %s needs a package name, e.g. 'hom %s input-overlay -r'\n", verb, verb);
+        std::fprintf(stderr, "hom: %s needs a package name, e.g. 'hom %s input-overlay'\n", verb, verb);
         return 1;
     }
     std::string reason;
@@ -1352,16 +1352,11 @@ int ValidateRemovalArgs(const std::string &name, bool rflag, const char *verb) {
                      name.c_str(), reason.c_str());
         return 1;
     }
-    if (!rflag) {
-        std::fprintf(stderr, "hom: %s needs -r to confirm deletion, e.g. 'hom %s %s -r'\n",
-                     verb, verb, name.c_str());
-        return 1;
-    }
     return 0;
 }
 
-int CmdRemove(const std::string &name, bool rflag) {
-    if (int rc = ValidateRemovalArgs(name, rflag, "remove")) return rc;
+int CmdRemove(const std::string &name) {
+    if (int rc = ValidateRemovalArgs(name, "remove")) return rc;
     std::string m; int rc = 0;
     if (RemoveDbPkg(name, &m, &rc)) { std::printf("%s\n", m.c_str()); return rc; }
     FoundPluginPaths p = LocatePluginPaths(name);
@@ -1390,14 +1385,14 @@ int CmdRemove(const std::string &name, bool rflag) {
     }
     DbDel(name);
     std::printf("hom: plugin removed. Its saved settings (if any) were kept -- "
-                "use 'hom purge %s -r' to delete those too.\n", name.c_str());
+                "use 'hom purge %s' to delete those too.\n", name.c_str());
     return 0;
 }
 
-// `hom purge <n> -r` -- same as `remove`, but also deletes .store, so nothing of the plugin is
-// left behind. -r is required, same reasoning as remove.
-int CmdPurge(const std::string &name, bool rflag) {
-    if (int rc = ValidateRemovalArgs(name, rflag, "purge")) return rc;
+// `hom purge <n>` -- same as `remove`, but also deletes .store, so nothing of the plugin is
+// left behind.
+int CmdPurge(const std::string &name) {
+    if (int rc = ValidateRemovalArgs(name, "purge")) return rc;
     std::string m; int rc = 0;
     if (RemoveDbPkg(name, &m, &rc)) { std::printf("%s\n", m.c_str()); return rc; }
     FoundPluginPaths p = LocatePluginPaths(name);
@@ -2828,14 +2823,14 @@ int main(int argc_in, char **argv_in) {
     if (cmd == "remove" || cmd == "uninstall") {
         if (argc < 3) { std::fprintf(stderr, "hom: missing package name.\n\n"); PrintUsage(); return 1; }
         std::string name;
-        Flags f = ParseHomFlags(argc, argv, 2, &name);
-        return CmdRemove(name, f.rflag);
+        ParseHomFlags(argc, argv, 2, &name); // -r and other old flags are still accepted
+        return CmdRemove(name);
     }
     if (cmd == "purge") {
         if (argc < 3) { std::fprintf(stderr, "hom: missing package name.\n\n"); PrintUsage(); return 1; }
         std::string name;
-        Flags f = ParseHomFlags(argc, argv, 2, &name);
-        return CmdPurge(name, f.rflag);
+        ParseHomFlags(argc, argv, 2, &name); // -r and other old flags are still accepted
+        return CmdPurge(name);
     }
 
     if (cmd == "search") {

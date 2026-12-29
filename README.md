@@ -38,8 +38,8 @@ hom, hom tui                    full-screen package browser (needs a real consol
 hom search <query>              search names/descriptions (regex or plain text)
 hom show <name>                 details: type, version, sha256, size, installed or not
 hom install <name> [-y] [-f] [--to <dir>] [--run]
-hom remove <name> -r            remove, keep a plugin's saved settings
-hom purge  <name> -r            remove everything of it
+hom remove <name>               remove, keep a plugin's saved settings
+hom purge  <name>               remove everything of it
 hom list --installed | --upgradable
 hom upgrade [-y] [-f]           update what is installed (full-upgrade: same for now)
 hom update [-f]                 update hom itself

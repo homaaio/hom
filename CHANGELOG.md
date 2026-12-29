@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.2 - 2026-12-29
+
+### Changed
+- `hom remove` and `hom purge` no longer require `-r`; deleting a package or file takes one command.
+  `-r` is still accepted, so existing scripts keep working. The Go client (`go/`) behaves the same.
+- Version 0.8.1 -> 0.8.2 in `src/hom.cpp`, `version.txt`.
+
 ## 0.8.1 - 2026-11-19
 
 ### Added

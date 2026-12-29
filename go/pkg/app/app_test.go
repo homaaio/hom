@@ -166,14 +166,8 @@ func TestInstallFileAndRemove(t *testing.T) {
 		t.Errorf("the cache must be empty after an install, has %d entries", len(entries))
 	}
 
-	if code := te.run("remove", "hello"); code != ExitUsage {
-		t.Errorf("remove without -r: exit %d, want %d", code, ExitUsage)
-	}
-	if !exists(dest) {
-		t.Error("remove without -r must not delete anything")
-	}
-	if code := te.run("remove", "hello", "-r"); code != 0 {
-		t.Fatalf("remove: exit %d: %s", code, te.errb)
+	if code := te.run("remove", "hello"); code != 0 {
+		t.Fatalf("remove without -r: exit %d: %s", code, te.errb)
 	}
 	if exists(dest) || exists(filepath.Dir(dest)) {
 		t.Error("the file and its folder must be gone")
@@ -181,7 +175,7 @@ func TestInstallFileAndRemove(t *testing.T) {
 	if len(cfg.LoadDB(te.dbPath())) != 0 {
 		t.Error("the db must be empty")
 	}
-	if code := te.run("remove", "hello", "-r"); code != ExitNotFound {
+	if code := te.run("remove", "hello"); code != ExitNotFound {
 		t.Errorf("remove of something not installed: exit %d, want %d", code, ExitNotFound)
 	}
 }
@@ -659,7 +653,7 @@ func TestPlugin(t *testing.T) {
 	if !exists(filepath.Join(inst, ".store", "s.txt")) {
 		t.Error("remove must keep .store")
 	}
-	if te.run("purge", "demo", "-r") != 0 || exists(inst) {
+	if te.run("purge", "demo") != 0 || exists(inst) {
 		t.Errorf("purge must delete everything: %s", te.errb)
 	}
 	if code := te.run("purge", "demo", "-r"); code != ExitNotFound {

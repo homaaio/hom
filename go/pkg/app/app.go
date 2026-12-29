@@ -232,7 +232,7 @@ Commands:
   list [--installed|--upgradable]
                            packages of the repo, or what is installed here
   install <name> [--to <folder>] [--run]
-  remove <name> -r         remove an installed package (purge: also its saved data)
+  remove <name>            remove an installed package (purge: also its saved data)
   upgrade                  upgrade everything that has a newer version
   update [-f]              update hom itself
   where                    where hom keeps its files
@@ -346,13 +346,13 @@ func (e *Env) dispatch(ctx context.Context, p *parsed) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return e.cmdRemove(n, false, p.o.Recursive || e.Yes)
+		return e.cmdRemove(n, false)
 	case "purge":
 		n, err := one()
 		if err != nil {
 			return nil, err
 		}
-		return e.cmdRemove(n, true, p.o.Recursive || e.Yes)
+		return e.cmdRemove(n, true)
 	case "upgrade", "full-upgrade":
 		if err := none(); err != nil {
 			return nil, err

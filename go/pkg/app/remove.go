@@ -17,17 +17,10 @@ func (r *removal) data(name string) any {
 }
 
 // cmdRemove removes an installed package. purge also deletes the saved settings of a plugin
-// (its .store folder). confirmed is -r (or --yes): removing needs it, as in hom 0.6.x.
-func (e *Env) cmdRemove(name string, purge, confirmed bool) (any, error) {
-	verb := "remove"
-	if purge {
-		verb = "purge"
-	}
+// (its .store folder). -r is still accepted as a flag, but is no longer needed.
+func (e *Env) cmdRemove(name string, purge bool) (any, error) {
 	if err := idx.SafeName(name, true); err != nil {
 		return nil, errUsage("refusing the package name '%s': %v", name, err)
-	}
-	if !confirmed {
-		return nil, errUsage("'%s' deletes files; add -r to confirm: hom %s %s -r", verb, verb, name)
 	}
 	d := &removal{Paths: []string{}}
 
@@ -92,7 +85,7 @@ func (e *Env) cmdRemove(name string, purge, confirmed bool) (any, error) {
 		e.Warn("couldn't update the list of installed packages: %v", err)
 	}
 	if !purge {
-		e.Say("Plugin removed. Its saved settings (if any) were kept -- use 'hom purge %s -r' to delete those too.\n", name)
+		e.Say("Plugin removed. Its saved settings (if any) were kept -- use 'hom purge %s' to delete those too.\n", name)
 	}
 	return d.data(name), nil
 }
