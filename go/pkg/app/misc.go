@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,6 +123,33 @@ func (e *Env) cmdPing(ctx context.Context) (any, error) {
 	return map[string]any{"repo": repo.Name, "url": repo.URL, "reachable": true, "status": 200, "ms": ms}, nil
 }
 
+func uniqueRepoName(rc *cfg.RepoConfig, base string) string {
+	free := func(n string) bool { return cfg.CheckRepoName(n) == nil && rc.Find(n) == nil }
+	if free(base) {
+		return base
+	}
+	for i := 2; ; i++ {
+		suffix := fmt.Sprintf("-%d", i)
+		stem := base
+		if len(stem)+len(suffix) > 32 {
+			stem = stem[:32-len(suffix)]
+		}
+		stem = strings.TrimRight(stem, "-.")
+		if cand := stem + suffix; free(cand) {
+			return cand
+		}
+	}
+}
+
+func findRepoByURL(rc *cfg.RepoConfig, url string) *cfg.Repo {
+	for i := range rc.Repos {
+		if rc.Repos[i].URL == url {
+			return &rc.Repos[i]
+		}
+	}
+	return nil
+}
+
 func (e *Env) cmdRepo(args []string) (any, error) {
 	sub := "list"
 	if len(args) > 0 {
@@ -160,42 +188,79 @@ func (e *Env) cmdRepo(args []string) (any, error) {
 		return map[string]any{"active": active.Name, "repos": rows}, nil
 
 	case "add":
-		if len(args) != 2 {
-			return nil, errUsage("usage: hom repo add <name> <https-url | owner/repo[@branch]>")
+		if len(args) < 1 || len(args) > 2 {
+			return nil, errUsage("usage: hom repo add <https-url | owner/repo[@branch]> [<name>]")
 		}
+		autoName := len(args) == 1
 		name := args[0]
-		if err := cfg.CheckRepoName(name); err != nil {
-			return nil, errUsage("bad repo name '%s' (%v)", name, err)
+		raw := args[0]
+		if !autoName {
+			raw = args[1]
+			if err := cfg.CheckRepoName(name); err != nil {
+				return nil, errUsage("bad repo name '%s' (%v)", name, err)
+			}
+			if rc.Find(name) != nil {
+				return nil, errGeneric("a repo named '%s' already exists (hom repo remove %s, or pick another name)", name, name)
+			}
 		}
-		u, err := cfg.NormalizeRepoURL(args[1])
+		u, err := cfg.NormalizeRepoURL(raw)
 		if err != nil {
 			return nil, errUsage("bad repo URL (%v)", err)
 		}
-		if rc.Find(name) != nil {
-			return nil, errGeneric("a repo named '%s' already exists (hom repo remove %s, or pick another name)", name, name)
+		added := true
+		if autoName {
+			if r := findRepoByURL(&rc, u); r != nil {
+				name = r.Name
+				added = false
+			} else {
+				name = uniqueRepoName(&rc, cfg.AutoRepoName(raw))
+				rc.Repos = append(rc.Repos, cfg.Repo{Name: name, URL: u})
+			}
+		} else {
+			rc.Repos = append(rc.Repos, cfg.Repo{Name: name, URL: u})
 		}
-		rc.Repos = append(rc.Repos, cfg.Repo{Name: name, URL: u})
+		rc.Active = name
 		if err := save(); err != nil {
 			return nil, err
 		}
-		e.Say("Added repo '%s' -> %s\nUse 'hom repo set %s' to download from it.\n", name, u, name)
+		if added {
+			e.Say("Added repo '%s' -> %s\n", name, u)
+		}
+		e.Say("Now using repo '%s' (%s)\nInstalled packages stay as they are; install and upgrade now download from this repo.\n", name, u)
 		return struct{}{}, nil
 
 	case "set":
 		if len(args) != 1 {
-			return nil, errUsage("usage: hom repo set <name>   (see 'hom repo list')")
+			return nil, errUsage("usage: hom repo set <name|url|owner/repo[@branch]>")
 		}
 		var target, u string
+		added := false
 		if strings.EqualFold(args[0], cfg.OfficialName) {
 			target, u = cfg.OfficialName, cfg.OfficialURL
 		} else if r := rc.Find(args[0]); r != nil {
 			target, u = r.Name, r.URL
 		} else {
-			return nil, errNotFound("", "no repo named '%s' (hom repo list; add it with hom repo add)", args[0])
+			normalized, err := cfg.NormalizeRepoURL(args[0])
+			if err != nil {
+				if strings.ContainsAny(args[0], "/:") {
+					return nil, errUsage("bad repo URL (%v)", err)
+				}
+				return nil, errNotFound("", "no repo named '%s' (see 'hom repo list')", args[0])
+			}
+			if r := findRepoByURL(&rc, normalized); r != nil {
+				target, u = r.Name, r.URL
+			} else {
+				target, u = uniqueRepoName(&rc, cfg.AutoRepoName(args[0])), normalized
+				rc.Repos = append(rc.Repos, cfg.Repo{Name: target, URL: u})
+				added = true
+			}
 		}
 		rc.Active = target
 		if err := save(); err != nil {
 			return nil, err
+		}
+		if added {
+			e.Say("Added repo '%s' -> %s\n", target, u)
 		}
 		e.Say("Now using repo '%s' (%s)\nInstalled packages stay as they are; install and upgrade now download from this repo.\n", target, u)
 		return struct{}{}, nil
@@ -231,5 +296,5 @@ func (e *Env) cmdRepo(args []string) (any, error) {
 		}
 		return struct{}{}, nil
 	}
-	return nil, errUsage("usage: hom repo list | add <name> <url> | set <name> | remove <name>")
+	return nil, errUsage("unknown repo command '%s'", sub)
 }

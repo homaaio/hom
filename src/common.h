@@ -384,6 +384,38 @@ inline bool NormalizeRepoUrl(const std::string &input, std::string *out, std::st
     return true;
 }
 
+// Derives a short, valid repo name from what the user typed (owner/repo[@branch] or a URL),
+// so `hom repo add someone/hom` needs no separate name.
+inline std::string AutoRepoName(const std::string &input) {
+    std::string s = TrimStr(input);
+    std::string lower = s;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+    if (lower.compare(0, 8, "https://") == 0) {
+        s = s.substr(8);
+    } else if (size_t p = s.find("://"); p != std::string::npos) {
+        s = s.substr(p + 3);
+    }
+    std::string name;
+    bool dash = false;
+    for (unsigned char c : s) {
+        if (std::isalnum(c) || c == '.' || c == '_') {
+            name.push_back((char)c);
+            dash = false;
+        } else if (!name.empty() && !dash) {
+            name.push_back('-');
+            dash = true;
+        }
+    }
+    while (!name.empty() && (name.back() == '-' || name.back() == '.')) name.pop_back();
+    if (name.size() > 32) {
+        name.resize(32);
+        while (!name.empty() && (name.back() == '-' || name.back() == '.')) name.pop_back();
+    }
+    std::string why;
+    if (name.empty() || EqualsNoCase(name, kOfficialName) || !IsValidRepoName(name, &why)) return "repo";
+    return name;
+}
+
 // Where hom keeps its own files (repo list, hom.cfg, install database).
 //  - next to HomRec (hr.exe / homrec.exe beside hom.exe), or when cfg\ or hom.portable exists
 //    next to hom.exe: <exe dir>\cfg  (portable, the way it always was)

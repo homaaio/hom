@@ -685,8 +685,13 @@ func TestUsageErrors(t *testing.T) {
 		t.Error("exit code")
 	}
 	d := te.doc(t)
-	if e, _ := d["error"].(map[string]any); d["ok"] != false || e["code"] != "usage" || e["exit"].(float64) != 2 {
+	if e, _ := d["error"].(map[string]any); d["ok"] != false || e["code"] != "usage" || e["exit"].(float64) != 2 ||
+		!strings.Contains(e["message"].(string), "command not found") {
 		t.Errorf("doc: %v", d)
+	}
+	if te.run("bogus") != ExitUsage || !strings.Contains(te.errb.String(), "command not found") ||
+		strings.Contains(te.errb.String(), "Commands:") {
+		t.Errorf("unknown command output: %q", te.errb)
 	}
 	if te.run("help") != 0 || !strings.Contains(te.out.String(), "Usage:") {
 		t.Error("help")
@@ -778,6 +783,51 @@ func TestRepoCommands(t *testing.T) {
 	}
 	if rc := cfg.LoadRepoConfig(filepath.Join(te.D.Config, dirs.ReposName)); rc.Active != cfg.OfficialName || len(rc.Repos) != 0 {
 		t.Errorf("repos file: %+v", rc)
+	}
+}
+
+func TestRepoSimplified(t *testing.T) {
+	te := newTestEnv(t)
+	// One argument adds the repo under a derived name and switches to it.
+	if te.run("repo", "add", "someone/other") != 0 {
+		t.Fatal(te.errb)
+	}
+	rc := cfg.LoadRepoConfig(filepath.Join(te.D.Config, dirs.ReposName))
+	if rc.Active != "someone-other" || len(rc.Repos) != 1 ||
+		rc.Repos[0].URL != "https://raw.githubusercontent.com/someone/other/main/pkgs/" {
+		t.Errorf("repo add one arg: %+v", rc)
+	}
+	// Adding the same URL again reuses the existing entry.
+	if te.run("repo", "add", "someone/other") != 0 {
+		t.Fatal(te.errb)
+	}
+	if rc := cfg.LoadRepoConfig(filepath.Join(te.D.Config, dirs.ReposName)); len(rc.Repos) != 1 {
+		t.Errorf("duplicate URL added twice: %+v", rc)
+	}
+	// `repo set` accepts an address directly too.
+	if te.run("repo", "set", "https://example.org/p/") != 0 {
+		t.Fatal(te.errb)
+	}
+	rc = cfg.LoadRepoConfig(filepath.Join(te.D.Config, dirs.ReposName))
+	if rc.Active != "example.org-p" || len(rc.Repos) != 2 {
+		t.Errorf("repo set URL: %+v", rc)
+	}
+	// A second repo with the same derived name gets a suffix.
+	if te.run("repo", "add", "https://example.org/p/q/") != 0 {
+		t.Fatal(te.errb)
+	}
+	if rc := cfg.LoadRepoConfig(filepath.Join(te.D.Config, dirs.ReposName)); len(rc.Repos) != 3 || rc.Active != "example.org-p-q" {
+		t.Errorf("third repo: %+v", rc)
+	}
+	if te.run("repo", "add", "https://example.org/p-q/") != 0 {
+		t.Fatal(te.errb)
+	}
+	if rc := cfg.LoadRepoConfig(filepath.Join(te.D.Config, dirs.ReposName)); len(rc.Repos) != 4 || rc.Active != "example.org-p-q-2" {
+		t.Errorf("collision suffix: %+v", rc)
+	}
+	if te.run("repo", "bogus") != ExitUsage || !strings.Contains(te.errb.String(), "unknown repo command") ||
+		strings.Contains(te.errb.String(), "usage: hom repo list") {
+		t.Errorf("unknown repo command output: %q", te.errb)
 	}
 }
 

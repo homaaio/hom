@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.1 - 2027-01-02
+
+### Changed
+- Connecting a repo takes one command: `hom repo add <url|owner/repo[@branch]>` derives a name and
+  switches to it; `hom repo add <url> <name>` still sets an explicit name; `hom repo set <url|owner/repo>`
+  adds the repo if it is new. The old two-step `repo add` + `repo set` still works.
+- An unknown command prints just `command not found` instead of the whole usage text (`hom repo <unknown>`
+  also no longer prints the command list).
+- Version 0.9.0 -> 0.9.1.
+
 ## 0.9.0 - 2027-01-01
 
 ### Added

@@ -135,15 +135,19 @@ Users get the new entry on their next `hom search/install/upgrade`; there is not
 
 ## Your own repo
 
-A repo is just a folder that serves `index.json` and the files over https. Fork this one (keep `pkgs/`), or
-host the folder anywhere:
+A repo needs one folder served over `https://` with `index.json` (and any small package files) in it;
+`pkgs/README.md` lists the index fields. There is nothing else to register or sign yet. Fork this one
+(keep `pkgs/`), or host the folder anywhere:
 
 ```
-hom repo add friends someone/hom            # GitHub shorthand: owner/repo[@branch] -> .../pkgs/
-hom repo add mirror https://example.org/hom/pkgs/
-hom repo set friends                        # use it
+hom repo add someone/hom                    # GitHub shorthand: owner/repo[@branch] -> .../pkgs/
+hom repo add https://example.org/hom/pkgs/  # or a direct https:// address
 hom repo set official                       # back to the official one
 ```
+
+`hom repo add` adds the repo under a name derived from the address and switches to it right away;
+`hom repo add <url> <name>` picks the name yourself. `hom repo set <url|owner/repo[@branch]>` also adds
+the repo if it is new, and `hom repo list` shows what is saved (`*` = in use).
 
 Repos in the old layout (`Hom/plugins/index.json`, `"plugins": [...]`) still work.
 

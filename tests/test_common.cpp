@@ -95,6 +95,11 @@ static void TestUrls() {
     CHECK(IsValidRepoName("my-fork", &why));
     CHECK(!IsValidRepoName("Official", &why));
     CHECK(!IsValidRepoName("a b", &why));
+    CHECK(AutoRepoName("someone/hom") == "someone-hom");
+    CHECK(AutoRepoName("someone/hom@dev") == "someone-hom-dev");
+    CHECK(AutoRepoName("https://example.org/p/") == "example.org-p");
+    CHECK(AutoRepoName("https://Official/") == "repo");
+    CHECK(AutoRepoName("https://example.org/" + std::string(40, 'x')).size() <= 32);
 }
 
 static void TestFiles() {

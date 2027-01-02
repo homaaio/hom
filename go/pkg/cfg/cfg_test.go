@@ -74,12 +74,12 @@ func TestRepoNames(t *testing.T) {
 
 func TestNormalizeRepoURL(t *testing.T) {
 	good := map[string]string{
-		"https://example.org/p":    "https://example.org/p/",
-		"https://example.org/p/":   "https://example.org/p/",
-		"someone/hom":              "https://raw.githubusercontent.com/someone/hom/main/pkgs/",
-		"someone/hom@dev":          "https://raw.githubusercontent.com/someone/hom/dev/pkgs/",
-		"  someone/hom@feat/x  ":   "https://raw.githubusercontent.com/someone/hom/feat/x/pkgs/",
-		"HTTPS://example.org":      "HTTPS://example.org/",
+		"https://example.org/p":  "https://example.org/p/",
+		"https://example.org/p/": "https://example.org/p/",
+		"someone/hom":            "https://raw.githubusercontent.com/someone/hom/main/pkgs/",
+		"someone/hom@dev":        "https://raw.githubusercontent.com/someone/hom/dev/pkgs/",
+		"  someone/hom@feat/x  ": "https://raw.githubusercontent.com/someone/hom/feat/x/pkgs/",
+		"HTTPS://example.org":    "HTTPS://example.org/",
 	}
 	for in, want := range good {
 		got, err := NormalizeRepoURL(in)
@@ -92,6 +92,24 @@ func TestNormalizeRepoURL(t *testing.T) {
 		if got, err := NormalizeRepoURL(in); err == nil {
 			t.Errorf("%q must be refused, got %q", in, got)
 		}
+	}
+}
+
+func TestAutoRepoName(t *testing.T) {
+	good := map[string]string{
+		"someone/hom":            "someone-hom",
+		"someone/hom@dev":        "someone-hom-dev",
+		"https://example.org/p/": "example.org-p",
+		"https://Official/":      "repo",
+	}
+	for in, want := range good {
+		if got := AutoRepoName(in); got != want {
+			t.Errorf("AutoRepoName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	long := AutoRepoName("https://example.org/" + strings.Repeat("x", 40))
+	if len(long) > 32 || CheckRepoName(long) != nil {
+		t.Errorf("long name: %q", long)
 	}
 }
 

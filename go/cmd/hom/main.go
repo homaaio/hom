@@ -11,8 +11,8 @@ import (
 	"github.com/homaaio/hom/pkg/app"
 )
 
-// version is set by the release build: -ldflags "-X main.version=0.9.0".
-var version = "0.9.0-dev"
+// version is set by the release build: -ldflags "-X main.version=0.9.1".
+var version = "0.9.1-dev"
 
 func isTerminal(f *os.File) bool {
 	st, err := f.Stat()

@@ -56,7 +56,7 @@
 // Constants
 // -----------------------------------------------------------------------
 
-static constexpr char k_hom_version[] = "0.9.0";
+static constexpr char k_hom_version[] = "0.9.1";
 
 // If an install/update would grow disk usage by at least this much, CmdInstall() asks for
 // confirmation first (Y/n) instead of just doing it - unless -y or -f/--force was passed.
@@ -121,10 +121,10 @@ void PrintUsage(FILE *out = stderr) {
         "  hom list --upgradable            List installed packages with a newer version\n"
         "  hom submit <folder>              Build a plugin package and its index.json entry (no upload yet)\n"
         "  hom repo [list]                  Show the package repositories ('*' = in use)\n"
-        "  hom repo add <n> <url|owner/repo[@branch]>\n"
-        "                                   Remember a fork/mirror (https only)\n"
-        "  hom repo set <n>                 Download from that repo from now on\n"
-        "                                      ('hom repo set official' switches back)\n"
+        "  hom repo add <url|owner/repo[@branch]> [<name>]\n"
+        "                                   Add a fork/mirror and use it (https only)\n"
+        "  hom repo set <name|url|owner/repo[@branch]>\n"
+        "                                   Switch repo ('hom repo set official' goes back)\n"
         "  hom repo remove <n>              Forget a repo\n\n"
         "Options (any command):\n"
         "  --progress=bar|lines|none        How downloads report progress\n"
@@ -136,7 +136,7 @@ void PrintUsage(FILE *out = stderr) {
         "  hom set homrec D:\\Apps\\HomRec\n"
         "  hom upgrade\n"
         "  hom remove input-overlay\n"
-        "  hom repo add myfork someone/hom\n",
+        "  hom repo add someone/hom\n",
         k_hom_version);
 }
 
@@ -1902,15 +1902,45 @@ int CmdRepoList() {
     return 0;
 }
 
-int CmdRepoAdd(const std::string &name, const std::string &url_in) {
-    if (name.empty() || url_in.empty()) {
-        std::fprintf(stderr, "hom: usage: hom repo add <name> <https-url | owner/repo[@branch]>\n"
-                              "     e.g.  hom repo add myfork someone/hom\n"
-                              "           hom repo add mirror https://example.org/hom/pkgs/\n");
+static std::string UniqueRepoName(const homcommon::RepoConfig &cfg, const std::string &base) {
+    std::string why;
+    auto free = [&](const std::string &n) {
+        return homcommon::IsValidRepoName(n, &why) && !homcommon::FindRepo(cfg, n);
+    };
+    if (free(base)) return base;
+    for (int i = 2;; ++i) {
+        std::string suffix = "-" + std::to_string(i);
+        std::string stem = base;
+        if (stem.size() + suffix.size() > 32) stem.resize(32 - suffix.size());
+        while (!stem.empty() && (stem.back() == '-' || stem.back() == '.')) stem.pop_back();
+        std::string cand = stem + suffix;
+        if (free(cand)) return cand;
+    }
+}
+
+static const homcommon::Repo *FindRepoByUrl(const homcommon::RepoConfig &cfg, const std::string &url) {
+    for (const auto &r : cfg.repos) if (r.url == url) return &r;
+    return nullptr;
+}
+
+int CmdRepoAdd(const std::string &first, const std::string &second) {
+    if (first.empty()) {
+        std::fprintf(stderr, "hom: usage: hom repo add <https-url | owner/repo[@branch]> [<name>]\n"
+                              "     e.g.  hom repo add someone/hom\n"
+                              "           hom repo add https://example.org/hom/pkgs/ mirror\n");
+        return 1;
+    }
+    bool auto_name = second.empty();
+    const std::string &url_in = auto_name ? first : second;
+    homcommon::RepoConfig cfg = homcommon::LoadRepoConfig(RepoCfgPath());
+    if (!auto_name && homcommon::FindRepo(cfg, first)) {
+        std::fprintf(stderr, "hom: a repo named '%s' already exists (hom repo remove %s, or pick another name).\n",
+                     first.c_str(), first.c_str());
         return 1;
     }
     std::string why;
-    if (!homcommon::IsValidRepoName(name, &why)) {
+    std::string name = first;
+    if (!auto_name && !homcommon::IsValidRepoName(name, &why)) {
         std::fprintf(stderr, "hom: bad repo name '%s' (%s).\n", name.c_str(), why.c_str());
         return 1;
     }
@@ -1919,30 +1949,38 @@ int CmdRepoAdd(const std::string &name, const std::string &url_in) {
         std::fprintf(stderr, "hom: bad repo URL (%s).\n", why.c_str());
         return 1;
     }
-    homcommon::RepoConfig cfg = homcommon::LoadRepoConfig(RepoCfgPath());
-    if (homcommon::FindRepo(cfg, name)) {
-        std::fprintf(stderr, "hom: a repo named '%s' already exists (hom repo remove %s, or pick another name).\n",
-                     name.c_str(), name.c_str());
-        return 1;
+    bool added = true;
+    if (auto_name) {
+        if (const homcommon::Repo *r = FindRepoByUrl(cfg, url)) {
+            name = r->name;
+            added = false;
+        } else {
+            name = UniqueRepoName(cfg, homcommon::AutoRepoName(first));
+            cfg.repos.push_back({name, url});
+        }
+    } else {
+        cfg.repos.push_back({name, url});
     }
-    cfg.repos.push_back({name, url});
+    cfg.active = name;
     if (!homcommon::SaveRepoConfig(RepoCfgPath(), cfg)) {
         std::fprintf(stderr, "hom: couldn't write %s. Check folder permissions.\n", RepoCfgPath().string().c_str());
         return 1;
     }
-    std::printf("Added repo '%s' -> %s\n", name.c_str(), url.c_str());
-    std::printf("Use 'hom repo set %s' to download from it.\n", name.c_str());
+    if (added) std::printf("Added repo '%s' -> %s\n", name.c_str(), url.c_str());
+    std::printf("Now using repo '%s' (%s)\n", name.c_str(), url.c_str());
+    std::printf("Installed packages stay as they are; install/upgrade now download from this repo (hom update always uses the official hom repo).\n");
     return 0;
 }
 
 int CmdRepoSet(const std::string &name) {
     if (name.empty()) {
-        std::fprintf(stderr, "hom: usage: hom repo set <name>   (see 'hom repo list')\n");
+        std::fprintf(stderr, "hom: usage: hom repo set <name|url|owner/repo[@branch]>\n");
         return 1;
     }
     homcommon::RepoConfig cfg = homcommon::LoadRepoConfig(RepoCfgPath());
     std::string target;
     std::string url;
+    bool added = false;
     if (homcommon::EqualsNoCase(name, homcommon::kOfficialName)) {
         target = homcommon::kOfficialName;
         url = homcommon::kOfficialUrl;
@@ -1950,14 +1988,32 @@ int CmdRepoSet(const std::string &name) {
         target = r->name;
         url = r->url;
     } else {
-        std::fprintf(stderr, "hom: no repo named '%s' (hom repo list; add it with hom repo add).\n", name.c_str());
-        return 1;
+        std::string why;
+        std::string normalized;
+        if (!homcommon::NormalizeRepoUrl(name, &normalized, &why)) {
+            if (name.find('/') != std::string::npos || name.find("://") != std::string::npos) {
+                std::fprintf(stderr, "hom: bad repo URL (%s).\n", why.c_str());
+                return 1;
+            }
+            std::fprintf(stderr, "hom: no repo named '%s' (see 'hom repo list').\n", name.c_str());
+            return 1;
+        }
+        if (const homcommon::Repo *r = FindRepoByUrl(cfg, normalized)) {
+            target = r->name;
+            url = r->url;
+        } else {
+            target = UniqueRepoName(cfg, homcommon::AutoRepoName(name));
+            url = normalized;
+            cfg.repos.push_back({target, url});
+            added = true;
+        }
     }
     cfg.active = target;
     if (!homcommon::SaveRepoConfig(RepoCfgPath(), cfg)) {
         std::fprintf(stderr, "hom: couldn't write %s. Check folder permissions.\n", RepoCfgPath().string().c_str());
         return 1;
     }
+    if (added) std::printf("Added repo '%s' -> %s\n", target.c_str(), url.c_str());
     std::printf("Now using repo '%s' (%s)\n", target.c_str(), url.c_str());
     std::printf("Installed packages stay as they are; install/upgrade now download from this repo (hom update always uses the official hom repo).\n");
     return 0;
@@ -3021,8 +3077,7 @@ int main(int argc_in, char **argv_in) {
         if (sub == "add")                 return CmdRepoAdd(argc >= 4 ? argv[3] : "", argc >= 5 ? argv[4] : "");
         if (sub == "set" || sub == "use") return CmdRepoSet(argc >= 4 ? argv[3] : "");
         if (sub == "remove" || sub == "rm" || sub == "delete") return CmdRepoRemove(argc >= 4 ? argv[3] : "");
-        std::fprintf(stderr, "hom: unknown repo command '%s' (list, add, set, remove).\n\n", sub.c_str());
-        PrintUsage();
+        std::fprintf(stderr, "hom: unknown repo command '%s'.\n", sub.c_str());
         return 1;
     }
 
@@ -3120,8 +3175,7 @@ int main(int argc_in, char **argv_in) {
 
     if (cmd == "--help" || cmd == "-h" || cmd == "help") { PrintUsage(stdout); return 0; }
 
-    std::fprintf(stderr, "hom: unknown command '%s'\n\n", cmd.c_str());
-    PrintUsage();
+    std::fprintf(stderr, "hom: command not found: %s\n", cmd.c_str());
     return 1;
 }
 

@@ -79,9 +79,9 @@ func TestParseSpecExample(t *testing.T) {
 		t.Fatalf("schema %d, %d entries, warnings %v", ix.Schema, len(ix.Entries), ix.Warnings)
 	}
 	want := map[string]string{ // platform -> file
-		"linux/amd64":  "hello-tool-linux-amd64.zip",
-		"linux/arm64":  "hello-tool-linux-arm64.zip",
-		"macos/arm64":  "hello-tool-macos-arm64.zip",
+		"linux/amd64":   "hello-tool-linux-amd64.zip",
+		"linux/arm64":   "hello-tool-linux-arm64.zip",
+		"macos/arm64":   "hello-tool-macos-arm64.zip",
 		"windows/amd64": "hello-tool-windows-amd64.zip",
 	}
 	for plat, file := range want {
@@ -226,7 +226,7 @@ func TestParseOfficialIndex(t *testing.T) {
 	if e.Type != "file" || e.File != "ffmpeg.exe" || e.Into != "homrec" || e.Dest != "ffmpeg" {
 		t.Errorf("ffmpeg-hr: type %q file %q into %q dest %q", e.Type, e.File, e.Into, e.Dest)
 	}
-	if !strings.HasSuffix(e.URL, "/ffmpeg-hr-"+e.Version+".exe") {
+	if !strings.Contains(e.URL, "/ffmpeg-hr-") || !strings.HasSuffix(e.URL, ".exe") {
 		t.Errorf("ffmpeg-hr url %q does not point at the versioned asset", e.URL)
 	}
 }

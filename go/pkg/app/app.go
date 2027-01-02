@@ -51,7 +51,9 @@ func errSchema(format string, a ...any) error  { return newErr(ExitError, "schem
 func errNotFound(pkg, format string, a ...any) error {
 	return newErr(ExitNotFound, "not_found", pkg, format, a...)
 }
-func errNet(pkg, format string, a ...any) error { return newErr(ExitNetwork, "network", pkg, format, a...) }
+func errNet(pkg, format string, a ...any) error {
+	return newErr(ExitNetwork, "network", pkg, format, a...)
+}
 func errVerify(pkg, format string, a ...any) error {
 	return newErr(ExitVerify, "verify", pkg, format, a...)
 }
@@ -242,7 +244,7 @@ Commands:
   set <homrec|data> [<folder>|auto]
   clean                    empty the download cache
   ping                     check that the repo answers
-  repo list|add <name> <url|owner/repo[@branch]>|set <name>|remove <name>
+  repo [list] | add <url|owner/repo[@branch]> [<name>] | set <name|url|owner/repo[@branch]> | remove <name>
   help, version
 
 Options:
@@ -415,7 +417,7 @@ func (e *Env) dispatch(ctx context.Context, p *parsed) (any, error) {
 	case "tui", "ui":
 		return nil, errUsage("the interactive screen is not in this version of hom yet (it is still in hom 0.6.x)")
 	}
-	return nil, errUsage("unknown command '%s' (try 'hom help')", p.cmd)
+	return nil, errUsage("command not found: %s", p.cmd)
 }
 
 type parsed struct {

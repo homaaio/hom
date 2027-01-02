@@ -114,6 +114,38 @@ func NormalizeRepoURL(input string) (string, error) {
 	return "https://raw.githubusercontent.com/" + repoPart + "/" + branch + "/pkgs/", nil
 }
 
+// AutoRepoName derives a short, valid repo name from what the user typed
+// (owner/repo[@branch] or a URL), so `hom repo add someone/hom` needs no separate name.
+func AutoRepoName(input string) string {
+	s := strings.TrimSpace(input)
+	lower := strings.ToLower(s)
+	if strings.HasPrefix(lower, "https://") {
+		s = s[len("https://"):]
+	} else if i := strings.Index(s, "://"); i >= 0 {
+		s = s[i+3:]
+	}
+	var b strings.Builder
+	dash := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if isAlnum(c) || c == '.' || c == '_' {
+			b.WriteByte(c)
+			dash = false
+		} else if b.Len() > 0 && !dash {
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	name := strings.TrimRight(b.String(), "-.")
+	if len(name) > 32 {
+		name = strings.TrimRight(name[:32], "-.")
+	}
+	if name == "" || strings.EqualFold(name, OfficialName) || CheckRepoName(name) != nil {
+		return "repo"
+	}
+	return name
+}
+
 // LoadRepoConfig reads hom_repos.cfg; a missing file is the default (official).
 // Hand-edited junk is skipped, not trusted.
 func LoadRepoConfig(path string) RepoConfig {
