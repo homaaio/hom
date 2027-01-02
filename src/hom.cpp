@@ -119,6 +119,7 @@ void PrintUsage(FILE *out = stderr) {
         "  hom show <name>                  Show details about a package\n"
         "  hom list --installed             List what is installed here\n"
         "  hom list --upgradable            List installed packages with a newer version\n"
+        "  hom submit <folder>              Build a plugin package and its index.json entry (no upload yet)\n"
         "  hom repo [list]                  Show the package repositories ('*' = in use)\n"
         "  hom repo add <n> <url|owner/repo[@branch]>\n"
         "                                   Remember a fork/mirror (https only)\n"
@@ -834,6 +835,195 @@ static bool ConfirmRun(const std::string &prompt) {
     if (!std::getline(std::cin, line)) return false;
     line = Trim(line);
     return !line.empty() && std::tolower((unsigned char)line[0]) == 'y';
+}
+
+// -- hom submit --------------------------------------------------------------
+
+// One line typed by the user, as UTF-8. false on Ctrl+Z or a closed console.
+static bool ReadConsoleLine(std::string *out) {
+    std::wstring line;
+    wchar_t buf[256];
+    DWORD n = 0;
+    while (line.empty() || line.back() != L'\n') {
+        if (!ReadConsoleW(GetStdHandle(STD_INPUT_HANDLE), buf, (DWORD)_countof(buf), &n, nullptr) || n == 0) return false;
+        if (buf[0] == 26) return false;
+        line.append(buf, n);
+    }
+    *out = Trim(Narrow(line));
+    return true;
+}
+
+// An empty answer takes def; without a default the question is repeated.
+static bool Ask(const char *label, const std::string &def, std::string *out) {
+    for (;;) {
+        if (def.empty()) std::printf("%s: ", label);
+        else std::printf("%s [%s]: ", label, def.c_str());
+        std::fflush(stdout);
+        if (!ReadConsoleLine(out)) return false;
+        if (out->empty()) *out = def;
+        if (!out->empty()) return true;
+    }
+}
+
+static std::string JsonQuote(const std::string &s) {
+    std::string o = "\"";
+    for (unsigned char c : s) {
+        if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+        else if (c < 0x20) { char b[8]; std::snprintf(b, sizeof(b), "\\u%04x", c); o += b; }
+        else o.push_back((char)c);
+    }
+    return o + "\"";
+}
+
+static void PutLE(std::string *o, size_t v, int bytes) {
+    for (int i = 0; i < bytes; ++i) o->push_back((char)(v >> (8 * i)));
+}
+
+static DWORD Crc32(const std::string &data) {
+    DWORD c = 0xFFFFFFFFu;
+    for (unsigned char b : data) {
+        c ^= b;
+        for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1)));
+    }
+    return ~c;
+}
+
+// A .zip without compression and with a fixed date: the same files give the same sha256.
+static std::string StoredZip(const std::vector<std::pair<std::string, std::string>> &files) {
+    std::string zip, dir;
+    for (const auto &f : files) {
+        const size_t offset = zip.size();
+        std::string head; // the fields both headers share
+        PutLE(&head, 20, 2); PutLE(&head, 0x0800, 2); PutLE(&head, 0, 2); // UTF-8 names, stored
+        PutLE(&head, 0, 2); PutLE(&head, 0x21, 2);                        // 1980-01-01 00:00
+        PutLE(&head, Crc32(f.second), 4); PutLE(&head, f.second.size(), 4); PutLE(&head, f.second.size(), 4);
+        PutLE(&head, f.first.size(), 2); PutLE(&head, 0, 2);
+        PutLE(&zip, 0x04034b50, 4); zip += head + f.first + f.second;
+        PutLE(&dir, 0x02014b50, 4); PutLE(&dir, 20, 2); dir += head;
+        PutLE(&dir, 0, 2); PutLE(&dir, 0, 2); PutLE(&dir, 0, 2); PutLE(&dir, 0, 4);
+        PutLE(&dir, offset, 4); dir += f.first;
+    }
+    const size_t dir_offset = zip.size();
+    zip += dir;
+    PutLE(&zip, 0x06054b50, 4); PutLE(&zip, 0, 4);
+    PutLE(&zip, files.size(), 2); PutLE(&zip, files.size(), 2);
+    PutLE(&zip, dir.size(), 4); PutLE(&zip, dir_offset, 4); PutLE(&zip, 0, 2);
+    return zip;
+}
+
+// Builds <data>\submit\<name>.hrp from a plugin folder and prints its index.json entry.
+// Nothing is uploaded.
+static int CmdSubmit(const std::string &folder) {
+    namespace fs = std::filesystem;
+    if (!StdinIsConsole()) {
+        std::fprintf(stderr, "hom: 'submit' asks questions, run it in a terminal.\n");
+        return 1;
+    }
+    struct Utf8Output {
+        UINT old = GetConsoleOutputCP();
+        Utf8Output() { SetConsoleOutputCP(CP_UTF8); }
+        ~Utf8Output() { SetConsoleOutputCP(old); }
+    } utf8_output;
+
+    // argv is in the ANSI code page.
+    std::wstring wide(folder.size() + 1, L'\0');
+    wide.resize(MultiByteToWideChar(CP_ACP, 0, folder.c_str(), (int)folder.size(), wide.data(), (int)wide.size()));
+    fs::path root = fs::path(wide).lexically_normal();
+    if (!root.has_filename()) root = root.parent_path();
+    std::error_code ec;
+    if (!fs::is_directory(root, ec)) {
+        std::fprintf(stderr, "hom: '%s' is not a folder.\n", Narrow(wide).c_str());
+        return 1;
+    }
+
+    // Names starting with '.' (.git and the like) and links are left out.
+    std::vector<std::pair<std::string, std::string>> files;
+    unsigned long long total = 0;
+    for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code entry_ec;
+        if (it->path().filename().wstring()[0] == L'.' || it->is_symlink(entry_ec)) {
+            it.disable_recursion_pending();
+            continue;
+        }
+        if (!it->is_regular_file(entry_ec)) continue;
+        total += it->file_size(entry_ec);
+        if (total > 10ULL * 1024 * 1024) {
+            std::fprintf(stderr, "hom: the folder is over 10 MB, too big for the repo.\n");
+            return 1;
+        }
+        std::ifstream in(it->path(), std::ios::binary);
+        std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (!in) {
+            std::fprintf(stderr, "hom: cannot read '%s'.\n", Narrow(it->path().wstring()).c_str());
+            return 1;
+        }
+        files.emplace_back(Narrow(it->path().lexically_relative(root).generic_wstring()), std::move(data));
+    }
+    if (ec) {
+        std::fprintf(stderr, "hom: cannot read the folder.\n");
+        return 1;
+    }
+    // plugin.json first, the rest sorted (the order tools/pub.py uses).
+    std::sort(files.begin(), files.end(), [](const auto &a, const auto &b) {
+        const bool am = a.first == "plugin.json", bm = b.first == "plugin.json";
+        return am != bm ? am : a.first < b.first;
+    });
+
+    homcommon::JsonVal meta;
+    if (files.empty() || files[0].first != "plugin.json" || !homcommon::ParseJson(files[0].second, &meta) ||
+        meta.kind != homcommon::JsonVal::Obj) {
+        std::fprintf(stderr, "hom: the folder needs a valid plugin.json.\n");
+        return 1;
+    }
+    const std::string version = meta.Text("version"), entry = meta.Text("entry");
+    if (version.empty()) {
+        std::fprintf(stderr, "hom: plugin.json has no \"version\".\n");
+        return 1;
+    }
+    if (!entry.empty() && std::none_of(files.begin(), files.end(), [&](const auto &f) { return f.first == entry; })) {
+        std::fprintf(stderr, "hom: plugin.json names \"%s\", which is not in the folder.\n", entry.c_str());
+        return 1;
+    }
+
+    std::string name, description, author, why;
+    const std::regex name_rule("[a-z0-9][a-z0-9._-]{0,63}");
+    for (;;) {
+        std::string def = meta.Text("id");
+        if (!std::regex_match(def, name_rule)) def.clear();
+        if (!Ask("Name", def, &name)) return 1;
+        if (std::regex_match(name, name_rule) && homcommon::IsSafeName(name, &why, true)) break;
+        std::printf("Use a-z, 0-9, '.', '_', '-'; start with a letter or digit.\n");
+    }
+    if (!Ask("Description", "", &description)) return 1;
+    if (!Ask("Author", meta.Text("author"), &author)) return 1;
+
+    const std::string zip = StoredZip(files);
+    const fs::path out_dir = fs::path(g_data) / "submit";
+    const fs::path out_path = out_dir / (name + ".hrp");
+    fs::create_directories(out_dir, ec);
+    std::ofstream out(out_path, std::ios::binary | std::ios::trunc);
+    out.write(zip.data(), (std::streamsize)zip.size());
+    out.close();
+    if (!out) {
+        std::fprintf(stderr, "hom: cannot write the package.\n");
+        return 1;
+    }
+
+    std::printf("\nPackage: %s (%zu files, %zu bytes)\n", out_path.string().c_str(), files.size(), zip.size());
+    std::printf("Entry for pkgs/index.json:\n"
+                "{\n"
+                "    \"name\": %s,\n"
+                "    \"type\": \"plugin\",\n"
+                "    \"file\": %s,\n"
+                "    \"description\": %s,\n"
+                "    \"version\": %s,\n"
+                "    \"author\": %s,\n"
+                "    \"sha256\": \"%s\"\n"
+                "}\n",
+                JsonQuote(name).c_str(), JsonQuote(name + ".hrp").c_str(), JsonQuote(description).c_str(),
+                JsonQuote(version).c_str(), JsonQuote(author).c_str(), Sha256Of(zip).c_str());
+    std::printf("Nothing was sent: creating the pull request is not implemented yet.\n");
+    return 0;
 }
 
 // Unpacks a .zip with the tar.exe that ships with Windows 10 (1803+). It refuses entries that
@@ -2834,6 +3024,11 @@ int main(int argc_in, char **argv_in) {
         std::fprintf(stderr, "hom: unknown repo command '%s' (list, add, set, remove).\n\n", sub.c_str());
         PrintUsage();
         return 1;
+    }
+
+    if (cmd == "submit") {
+        if (argc < 3) { std::fprintf(stderr, "hom: usage: hom submit <plugin folder>\n"); return 1; }
+        return CmdSubmit(argv[2]);
     }
 
     if (cmd == "hold")   return CmdHold(argc >= 3 ? argv[2] : "", true);
