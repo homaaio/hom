@@ -861,3 +861,22 @@ func TestParseArgsOptions(t *testing.T) {
 		t.Errorf("after --, everything is an argument: %+v %v", p, err)
 	}
 }
+
+func TestHold(t *testing.T) {
+	te := newTestEnv(t)
+	v1, v2 := []byte("one"), []byte("two!")
+	te.repo.set("h.txt", v1)
+	te.publish(pkg("h", "file", "h.txt", "1.0.0", v1, nil))
+	if te.run("install", "h") != 0 || te.run("hold", "h") != 0 {
+		t.Fatal(te.errb)
+	}
+	te.repo.set("h.txt", v2)
+	te.publish(pkg("h", "file", "h.txt", "1.1.0", v2, nil))
+	path := filepath.Join(te.D.Data, "files", "h", "h.txt")
+	if te.run("upgrade", "-y", "-f") != 0 || readFile(t, path) != "one" {
+		t.Errorf("a held package was upgraded: %s", te.out)
+	}
+	if te.run("upgrade-held", "h", "-y") != 0 || readFile(t, path) != "two!" {
+		t.Errorf("upgrade-held: %s %s", te.out, te.errb)
+	}
+}

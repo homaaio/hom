@@ -4,11 +4,47 @@ name: ci
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+    tags: ["v0.*"]
   pull_request:
   workflow_dispatch:
 
 jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: g++ -std=c++17 -Wall -Wextra -Isrc tests/test_common.cpp -o hom_test && ./hom_test
+      - run: python3 -m json.tool spec/examples/index.v2.json > /dev/null
+
+  unix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+      - name: Test and build for Linux and macOS
+        working-directory: go
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+          ver=$(tr -d '\r\n' < ../version.txt)
+          mkdir -p ../dist
+          for os in linux darwin; do
+            name=$os; [ "$os" = darwin ] && name=macos
+            for arch in amd64 arm64; do
+              CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
+                -ldflags "-s -w -X main.version=$ver" -o "../dist/hom-$name-$arch" ./cmd/hom
+            done
+          done
+          cd ../dist
+          for f in hom-*; do sha256sum "$f" > "$f.sha256"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hom-unix
+          path: dist/*
+          if-no-files-found: error
+
   build:
     runs-on: windows-latest
     permissions:
@@ -58,6 +94,9 @@ jobs:
           sha256sum hom.exe > hom.exe.sha256
           cat hom.exe.sha256
 
+      - run: cp version.txt build/version.txt
+        shell: msys2 {0}
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -65,11 +104,11 @@ jobs:
           path: |
             build/hom.exe
             build/hom.exe.sha256
-            version.txt
+            build/version.txt
           if-no-files-found: error
 
   release:
-    needs: build
+    needs: [unit, unix, build]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -80,6 +119,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: hom-dist
+          path: dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: hom-unix
           path: dist
 
       # Idempotent: re-running the job updates the assets instead of failing.
@@ -95,5 +139,5 @@ jobs:
               --notes-file CHANGELOG.md
           fi
           gh release upload "$GITHUB_REF_NAME" \
-            dist/hom.exe dist/hom.exe.sha256 dist/version.txt \
+            dist/* \
             --clobber

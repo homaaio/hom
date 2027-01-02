@@ -56,7 +56,7 @@
 // Constants
 // -----------------------------------------------------------------------
 
-static constexpr char k_hom_version[] = "0.8.2";
+static constexpr char k_hom_version[] = "0.9.0";
 
 // If an install/update would grow disk usage by at least this much, CmdInstall() asks for
 // confirmation first (Y/n) instead of just doing it - unless -y or -f/--force was passed.
@@ -99,7 +99,12 @@ void PrintUsage(FILE *out = stderr) {
         "  hom where                        Show the folders and the repo hom uses\n"
         "  hom set <key> [value]            homrec = HomRec folder, data = hom's data folder\n"
         "                                      (value 'auto' resets, no value shows it)\n"
-        "  hom upgrade [-y] [-f]            Update installed packages that have a newer version\n"
+        "  hom upgrade [-y] [-f]            List packages with a newer version, ask, update them\n"
+        "                                      -y  don't ask   -f  also reinstall up-to-date ones\n"
+        "  hom upgrade-held [name] [-y] [-f]\n"
+        "                                   Update packages on the hold list\n"
+        "  hom hold [name]                  Never update <name> with 'upgrade' (no name: show list)\n"
+        "  hom unhold <name>                Take <name> off the hold list\n"
         "  hom full-upgrade [-y] [-f]       Same as upgrade for now (no dependencies yet)\n"
         "  hom install <name> [-y] [-f] [--to <dir>] [--run]\n"
         "                                   Download and install a package\n"
@@ -333,6 +338,7 @@ std::string Sha256Of(const std::string &data) {
 
 // What hom installed (see common.h's DbRec). Plugins are also found by scanning plugins\, the
 // database adds their version and tracks everything else.
+std::filesystem::path HoldPath() { return std::filesystem::path(g_state) / homcommon::kHoldName; }
 std::filesystem::path DbPath() { return std::filesystem::path(g_state) / homcommon::kDbName; }
 
 std::vector<homcommon::DbRec> DbLoad() { return homcommon::LoadDb(DbPath()); }
@@ -411,7 +417,12 @@ std::string LocalPluginVersion(const std::string &name) {
             homcommon::JsonVal j;
             if (!homcommon::ParseJson(ss.str(), &j)) continue;
             std::string v = j.Text("version");
-            if (!v.empty()) return v;
+            if (v.empty()) continue;
+            // Just upgraded, HomRec hasn't unpacked it again yet: the install record is newer.
+            std::vector<homcommon::DbRec> recs = DbLoad();
+            const homcommon::DbRec *rec = DbFind(recs, name);
+            if (rec && homcommon::VersionGt(rec->version, v)) return rec->version;
+            return v;
         }
     }
     // HomRec hasn't extracted it yet: use the version hom wrote down at install time.
@@ -487,7 +498,7 @@ Flags ParseHomFlags(int argc, char **argv, int start, std::string *positional) {
     for (int i = start; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "-f" || a == "--force") f.force = true;
-        else if (a == "-y") f.yes = true;
+        else if (a == "-y" || a == "--yes") f.yes = true;
         else if (a == "-r") f.rflag = true;
         else if (a == "--run") f.run = true;
         else if (a == "--to" && i + 1 < argc) f.to = argv[++i];
@@ -1252,7 +1263,20 @@ int CmdInstall(const std::string &name, const Flags &f, const std::vector<IndexE
     return ReportInstall(*e, r, msg, guessed);
 }
 
-int CmdUpgrade(bool yes, bool force) {
+// held_only = false: everything except the hold list. held_only = true: only the hold list
+// (or the single package `only` from it). -f also reinstalls packages that are up to date; it
+// never overrides the hold list.
+int CmdUpgrade(bool yes, bool force, bool held_only = false, const std::string &only = "") {
+    const std::vector<std::string> hold = homcommon::LoadHold(HoldPath());
+    if (!only.empty() && !homcommon::IsHeld(hold, only)) {
+        std::fprintf(stderr, "hom: '%s' is not on the hold list.\n", only.c_str());
+        return 1;
+    }
+    if (held_only && hold.empty()) {
+        std::printf("hom: the hold list is empty.\n");
+        return 0;
+    }
+
     bool idx_ok = false;
     std::vector<IndexEntry> idx = FetchIndex(&idx_ok);
     if (!idx_ok) {
@@ -1260,45 +1284,68 @@ int CmdUpgrade(bool yes, bool force) {
         return 1;
     }
 
-    // Plugins: every installed one is fetched again (as before). Other packages: only when the
-    // repo has a newer version than the one hom recorded.
-    std::vector<std::string> names;
-    std::map<std::string, std::string> jar_names;
+    struct Item { std::string name, from, to; };
+    std::vector<Item> plan;
     for (const auto &p : ListLocalPlugins()) {
-        if (p.kind == "hrp" || p.kind == "jar") {
-            names.push_back(p.name);
-            if (p.kind == "jar") jar_names[p.name] = p.name + ".jar";
-        } else if (p.kind == "file" || p.kind == "archive" || p.kind == "program") {
-            const IndexEntry *e = FindEntry(idx, p.name);
-            if (e && !p.version.empty() && VersionGt(e->version, p.version)) names.push_back(p.name);
-        }
+        if (p.kind == "folder") continue;
+        if (homcommon::IsHeld(hold, p.name) != held_only) continue;
+        if (!only.empty() && !homcommon::EqualsNoCase(p.name, only)) continue;
+        const IndexEntry *e = FindEntry(idx, p.name);
+        if (!e) continue;
+        const bool plugin = p.kind == "hrp" || p.kind == "jar";
+        if (PkgType(*e) != (plugin ? std::string("plugin") : p.kind)) continue;
+        bool take;
+        if (p.version.empty()) take = plugin || force;
+        else take = VersionGt(e->version, p.version) || (force && !VersionGt(p.version, e->version));
+        bool dup = false;
+        for (const auto &i : plan) if (i.name == p.name) dup = true;
+        if (take && !dup)
+            plan.push_back({p.name, p.version.empty() ? "?" : p.version, e->version.empty() ? "?" : e->version});
     }
 
-    if (names.empty()) {
-        std::printf("hom: no installed packages found -- nothing to upgrade.\n");
+    if (plan.empty()) {
+        std::printf("hom: nothing to upgrade.\n");
         return 0;
     }
 
-    std::printf("Upgrading %zu installed package(s)...\n", names.size());
-    size_t failures = 0;
-    for (const auto &name : names) {
-        // Upgrade is inherently "-y": it shouldn't stop and ask once per package.
-        Flags f;
-        f.yes = true;
-        f.force = force;
-        std::vector<IndexEntry> one = idx;
-        if (!FindEntry(one, name) && jar_names.count(name)) {
-            IndexEntry g; g.name = name; g.file = jar_names[name];
-            one.push_back(g);
-        }
-        if (CmdInstall(name, f, &one) != 0) ++failures;
+    std::printf("Packages to upgrade (%zu):\n", plan.size());
+    for (const auto &i : plan) std::printf("  %s: %s -> %s\n", i.name.c_str(), i.from.c_str(), i.to.c_str());
+    // Like every other question, this one is skipped when stdin is not a console.
+    if (!yes && !ConfirmYesNo("Upgrade them?")) {
+        std::printf("hom: upgrade cancelled, nothing was changed.\n");
+        return 1;
     }
-    (void)yes;
-    std::printf("Done: %zu upgraded, %zu failed.\n", names.size() - failures, failures);
+
+    size_t failures = 0;
+    for (const auto &item : plan) {
+        Flags f;
+        f.yes = true; // already confirmed above
+        f.force = force;
+        if (CmdInstall(item.name, f, &idx) != 0) ++failures;
+    }
+    std::printf("Done: %zu upgraded, %zu failed.\n", plan.size() - failures, failures);
     return failures ? 1 : 0;
 }
 
-// The older name for the same operation -- also what `hom install update-hrp` still dispatches to.
+int CmdHold(const std::string &name, bool on) {
+    std::string reason;
+    if (!name.empty() && !IsSafePluginName(name, &reason)) {
+        std::fprintf(stderr, "hom: bad package name '%s' (%s).\n", name.c_str(), reason.c_str());
+        return 1;
+    }
+    if (!homcommon::SetHold(HoldPath(), name, on)) {
+        std::fprintf(stderr, "hom: couldn't write the hold list.\n");
+        return 1;
+    }
+    if (!name.empty()) {
+        std::printf(on ? "'%s' is on hold: 'hom upgrade' will skip it.\n" : "'%s' is not on hold.\n", name.c_str());
+        return 0;
+    }
+    std::printf("Hold list: %s\n", HoldPath().string().c_str());
+    for (const auto &n : homcommon::LoadHold(HoldPath())) std::printf("  %s\n", n.c_str());
+    return 0;
+}
+
 int CmdUpdateAllPlugins() { return CmdUpgrade(/*yes=*/true, /*force=*/false); }
 
 // `hom full-upgrade` -- see the header comment at the top of this file:
@@ -1546,7 +1593,8 @@ int CmdList(bool upgradable_only) {
         }
         if (VersionGt(r->version, p.version)) {
             ++upgradable;
-            std::printf("%s: %s -> %s\n", p.name.c_str(), p.version.c_str(), r->version.c_str());
+            std::printf("%s: %s -> %s%s\n", p.name.c_str(), p.version.c_str(), r->version.c_str(),
+                        homcommon::IsHeld(homcommon::LoadHold(HoldPath()), p.name) ? " [held]" : "");
         }
     }
     if (!upgradable) std::printf("hom: no upgrades available.\n");
@@ -2258,9 +2306,10 @@ private:
 
     void RequestUpgradeAll() {
         int n = 0;
-        for (const auto &r : rows_) if (r.status == Status::Upgrade && !r.folder) ++n;
+        const auto hold = homcommon::LoadHold(HoldPath());
+        for (const auto &r : rows_) if (r.status == Status::Upgrade && !r.folder && !homcommon::IsHeld(hold, r.name)) ++n;
         if (!n) {
-            SetStatus("Everything is up to date.", kAttrGreen);
+            SetStatus("Nothing to upgrade.", kAttrGreen);
             return;
         }
         pending_ = Pending::UpgradeAll;
@@ -2269,7 +2318,9 @@ private:
 
     void DoUpgradeAll() {
         std::vector<std::string> names;
-        for (const auto &r : rows_) if (r.status == Status::Upgrade && !r.folder) names.push_back(r.name);
+        const auto hold = homcommon::LoadHold(HoldPath());
+        for (const auto &r : rows_)
+            if (r.status == Status::Upgrade && !r.folder && !homcommon::IsHeld(hold, r.name)) names.push_back(r.name);
 
         int ok = 0, failed = 0;
         for (const auto &name : names) {
@@ -2584,7 +2635,8 @@ private:
             line3 = L"will all be deleted.";
         } else {
             int n = 0;
-            for (const auto &r : rows_) if (r.status == Status::Upgrade && !r.folder) ++n;
+            const auto hold = homcommon::LoadHold(HoldPath());
+            for (const auto &r : rows_) if (r.status == Status::Upgrade && !r.folder && !homcommon::IsHeld(hold, r.name)) ++n;
             line1 = L"Upgrade " + std::to_wstring(n) + L" plugin(s)?";
             line2 = L"Each package is downloaded from repo '" + Widen(g_repo_name) + L"'.";
             line3 = L"HomRec needs a restart (or plugin reload) afterwards.";
@@ -2784,9 +2836,15 @@ int main(int argc_in, char **argv_in) {
         return 1;
     }
 
+    if (cmd == "hold")   return CmdHold(argc >= 3 ? argv[2] : "", true);
+    if (cmd == "unhold") {
+        if (argc < 3) { std::fprintf(stderr, "hom: usage: hom unhold <name>\n"); return 1; }
+        return CmdHold(argv[2], false);
+    }
+
     // Everything below may touch the network: resolve the active repo once, and say so when it
     // isn't the official one (so nobody installs from a fork without noticing).
-    if (cmd == "update" || cmd == "ping" || cmd == "upgrade" || cmd == "full-upgrade" ||
+    if (cmd == "update" || cmd == "ping" || cmd == "upgrade" || cmd == "full-upgrade" || cmd == "upgrade-held" ||
         cmd == "install" || cmd == "search" || cmd == "show" || cmd == "list") {
         SelectActiveRepoFromConfig();
         bool needs_repo = cmd != "list";
@@ -2805,6 +2863,11 @@ int main(int argc_in, char **argv_in) {
         std::string positional; // upgrade takes no positional arg, just flags
         Flags f = ParseHomFlags(argc, argv, 2, &positional);
         return CmdUpgrade(f.yes, f.force);
+    }
+    if (cmd == "upgrade-held") {
+        std::string name;
+        Flags f = ParseHomFlags(argc, argv, 2, &name);
+        return CmdUpgrade(f.yes, f.force, true, name);
     }
     if (cmd == "full-upgrade") {
         std::string positional;

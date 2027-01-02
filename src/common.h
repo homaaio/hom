@@ -24,6 +24,7 @@ constexpr char kCfgDirName[]   = "cfg";
 constexpr char kRepoCfgName[]  = "hom_repos.cfg";
 constexpr char kCfgName[]      = "hom.cfg";      // key/value settings: homrec, data
 constexpr char kDbName[]       = "hom_db.cfg";   // what hom installed (non-plugin packages, plugin versions)
+constexpr char kHoldName[]     = "hom_hold.txt"; // packages that plain `hom upgrade` never touches
 
 // hom updates itself only from here, never from the selected package repo.
 constexpr char kSelfVerUrl[]   = "https://github.com/homaaio/hom/releases/latest/download/version.txt";
@@ -540,6 +541,61 @@ inline bool SaveDb(const std::filesystem::path &path, const std::vector<DbRec> &
     };
     for (const auto &r : recs)
         f << clean(r.name) << "|" << clean(r.type) << "|" << clean(r.version) << "|" << clean(r.path) << "\n";
+    return f.good();
+}
+
+// ---------------------------------------------------------------------------
+// hom_hold.txt: one package name per line, '#' starts a comment. Edited by hand or with
+// `hom hold` / `hom unhold`; comments and other lines are kept.
+// ---------------------------------------------------------------------------
+
+inline std::string HoldLineName(const std::string &line) {
+    std::string s = line.substr(0, line.find('#'));
+    if (s.compare(0, 3, "\xEF\xBB\xBF") == 0) s.erase(0, 3); // Notepad's BOM
+    return TrimStr(s);
+}
+
+inline std::vector<std::string> LoadHold(const std::filesystem::path &path) {
+    std::vector<std::string> out;
+    std::ifstream f(path);
+    std::string line;
+    while (f && std::getline(f, line)) {
+        std::string n = HoldLineName(line);
+        if (!n.empty()) out.push_back(n);
+    }
+    return out;
+}
+
+inline bool IsHeld(const std::vector<std::string> &hold, const std::string &name) {
+    for (const auto &h : hold) if (EqualsNoCase(h, name)) return true;
+    return false;
+}
+
+// Adds (on = true) or removes a name. An empty name only creates the file if it is missing.
+inline bool SetHold(const std::filesystem::path &path, const std::string &name, bool on) {
+    std::error_code ec;
+    std::vector<std::string> lines;
+    if (std::filesystem::exists(path, ec)) {
+        std::ifstream f(path);
+        if (!f) return false; // unreadable: don't overwrite the person's list
+        std::string line;
+        while (std::getline(f, line)) lines.push_back(line);
+    } else {
+        lines.push_back("# Packages that 'hom upgrade' never updates, one name per line.");
+        lines.push_back("# To update them: hom upgrade-held [name]");
+    }
+    std::vector<std::string> keep;
+    bool present = false;
+    for (const auto &l : lines) {
+        bool match = !name.empty() && EqualsNoCase(HoldLineName(l), name);
+        if (match) present = true;
+        if (!match || on) keep.push_back(l);
+    }
+    if (on && !present && !name.empty()) keep.push_back(name);
+    if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
+    std::ofstream f(path, std::ios::trunc);
+    if (!f) return false;
+    for (const auto &l : keep) f << l << "\n";
     return f.good();
 }
 

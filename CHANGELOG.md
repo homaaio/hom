@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.0 - 2027-01-01
+
+### Added
+- Hold list (`hom_hold.txt`): `hom hold`, `hom unhold`; held packages are updated only with
+  `hom upgrade-held [name]`.
+- One release for Windows (`hom.exe`), Linux and macOS (the Go client).
+
+### Changed
+- `hom upgrade` lists what it will update and asks first (`-y` skips the question).
+- Plugins are no longer downloaded again when they are up to date; `-f` reinstalls them.
+- Version 0.8.2 -> 0.9.0.
+
 ## 0.8.2 - 2026-12-29
 
 ### Changed

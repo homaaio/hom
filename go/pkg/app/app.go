@@ -233,7 +233,10 @@ Commands:
                            packages of the repo, or what is installed here
   install <name> [--to <folder>] [--run]
   remove <name>            remove an installed package (purge: also its saved data)
-  upgrade                  upgrade everything that has a newer version
+  upgrade [-y] [-f]        list newer versions, ask, upgrade (-f: also reinstall)
+  upgrade-held [name]      upgrade packages on the hold list
+  hold [name]              never upgrade <name> with "upgrade" (no name: show list)
+  unhold <name>            take <name> off the hold list
   update [-f]              update hom itself
   where                    where hom keeps its files
   set <homrec|data> [<folder>|auto]
@@ -338,7 +341,7 @@ func (e *Env) dispatch(ctx context.Context, p *parsed) (any, error) {
 			return nil, err
 		}
 		if n == "update-hrp" { // the old spelling HomRec's console knows
-			return e.cmdUpgrade(ctx)
+			return e.cmdUpgrade(ctx, upgradeOpts{})
 		}
 		return e.cmdInstall(ctx, n, p.o)
 	case "remove", "uninstall":
@@ -357,7 +360,31 @@ func (e *Env) dispatch(ctx context.Context, p *parsed) (any, error) {
 		if err := none(); err != nil {
 			return nil, err
 		}
-		return e.cmdUpgrade(ctx)
+		return e.cmdUpgrade(ctx, upgradeOpts{force: p.o.Force})
+	case "upgrade-held":
+		if len(p.args) > 1 {
+			return nil, errUsage("'upgrade-held' takes at most one name")
+		}
+		uo := upgradeOpts{force: p.o.Force, heldOnly: true}
+		if len(p.args) == 1 {
+			uo.only = p.args[0]
+		}
+		return e.cmdUpgrade(ctx, uo)
+	case "hold":
+		if len(p.args) > 1 {
+			return nil, errUsage("'hold' takes at most one name")
+		}
+		name := ""
+		if len(p.args) == 1 {
+			name = p.args[0]
+		}
+		return e.cmdHold(name, true)
+	case "unhold":
+		n, err := one()
+		if err != nil {
+			return nil, err
+		}
+		return e.cmdHold(n, false)
 	case "autoremove":
 		e.Say("hom has no dependencies yet, so there is nothing to autoremove.\n")
 		return struct{}{}, nil

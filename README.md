@@ -41,7 +41,10 @@ hom install <name> [-y] [-f] [--to <dir>] [--run]
 hom remove <name>               remove, keep a plugin's saved settings
 hom purge  <name>               remove everything of it
 hom list --installed | --upgradable
-hom upgrade [-y] [-f]           update what is installed (full-upgrade: same for now)
+hom upgrade [-y] [-f]           list newer versions, ask, update (-f: also reinstall)
+hom upgrade-held [name]         update packages on the hold list
+hom hold [name]                 never update <name> with upgrade (no name: show the list file)
+hom unhold <name>               take <name> off the hold list
 hom update [-f]                 update hom itself
 hom where                       the folders and the repo hom is using right now
 hom set homrec <folder>         tell hom where HomRec is   ('auto' forgets it)

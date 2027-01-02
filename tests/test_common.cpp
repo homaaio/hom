@@ -136,6 +136,20 @@ static void TestFiles() {
     fs::remove_all(dir, ec);
 }
 
+static void TestHold() {
+    namespace fs = std::filesystem;
+    fs::path f = fs::temp_directory_path() / "hom_hold_test.txt";
+    std::error_code ec;
+    fs::remove(f, ec);
+    CHECK(SetHold(f, "", true) && LoadHold(f).empty());
+    CHECK(SetHold(f, "bter", true));
+    CHECK(SetHold(f, "BTER", true) && LoadHold(f).size() == 1);
+    CHECK(IsHeld(LoadHold(f), "Bter"));
+    CHECK(SetHold(f, "bter", false) && LoadHold(f).empty());
+    CHECK(HoldLineName("\xEF\xBB\xBF" "watermark  # keep") == "watermark");
+    fs::remove(f, ec);
+}
+
 static void TestProgress() {
     CHECK(FormatBytes(512) == "512 B");
     CHECK(FormatBytes(1536) == "1.5 KB");
@@ -152,6 +166,7 @@ int main() {
     TestJson();
     TestUrls();
     TestFiles();
+    TestHold();
     TestProgress();
     if (g_fail) { std::printf("%d check(s) failed\n", g_fail); return 1; }
     std::printf("all checks passed\n");
